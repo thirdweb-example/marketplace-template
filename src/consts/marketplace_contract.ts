@@ -1,5 +1,5 @@
 import type { Chain } from "thirdweb";
-import { avalancheFuji, polygonAmoy, sepolia } from "./chains";
+import { base, avalancheFuji, polygonAmoy, sepolia } from "./chains";
 
 type MarketplaceContract = {
   address: string;
@@ -11,6 +11,10 @@ type MarketplaceContract = {
  * Only list one marketplace contract address for each chain
  */
 export const MARKETPLACE_CONTRACTS: MarketplaceContract[] = [
+  {
+    address: "0x101614681112fDFA4e1F003B5f2b1cE88c7ff229",
+    chain: base,
+  },
   {
     address: "0x8C1D464B385A2B7EAa80dcAAD66DD8BC0256e717",
     chain: avalancheFuji,

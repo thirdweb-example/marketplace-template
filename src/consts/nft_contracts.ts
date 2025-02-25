@@ -1,5 +1,5 @@
 import type { Chain } from "thirdweb";
-import { avalancheFuji, polygonAmoy } from "./chains";
+import { base, avalancheFuji, polygonAmoy } from "./chains";
 
 export type NftContract = {
   address: string;
@@ -19,6 +19,13 @@ export type NftContract = {
  * In reality, the list should be dynamically fetched from your own data source
  */
 export const NFT_CONTRACTS: NftContract[] = [
+  {
+    address: "0x430eFc1804C752D9Af03d6886D3339506FADC957",
+    chain: base,
+    title: "Deforum X3",
+    thumbnailUrl:"",
+    type: "ERC721",
+  },
   {
     address: "0x6b869a0cF84147f05a447636c42b8E53De65714E",
     chain: avalancheFuji,
