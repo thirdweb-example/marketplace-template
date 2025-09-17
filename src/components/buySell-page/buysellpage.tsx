@@ -11,8 +11,9 @@ import {
   Flex,
   Box,
   Image,
-  Tooltip,
+  Button,
 } from "@chakra-ui/react";
+
 import { client } from "@/consts/client";
 import type { Chain } from "thirdweb";
 import {
@@ -31,53 +32,129 @@ import {
 import { getOwnedTokenIds, isApprovedForAll } from "thirdweb/extensions/erc721";
 import { hederaMainnet } from "@/consts/chains";
 
-// Optional: local listing button (keeps neutral wording)
+// Local listing/auction (kept for live compatibility if you want to reuse logic inside modals)
 import CreateListingLocal from "@/components/buySell-page/CreateListingLocal";
-//optional module for auctions
 import CreateAuction from "@/components/auctions/CreateAuction";
 
+// Attribute details modal
+import NftAttributesModal from "@/components/nft/NftAttributesModal";
 
+// Action modals
+import SendNftModal from "@/components/modals/SendNftModal";
+import ListNftModal from "@/components/modals/ListNftModal";
+import AuctionNftModal from "@/components/modals/AuctionNftModal";
 
 type Props = {
-  address?: string; // may be empty/invalid; component will fall back to a neutral view
-  chain?: Chain;    // may be undefined -> fallback to hederaMainnet
+  address?: string; // collection address may be empty/invalid; fallback to local view
+  chain?: Chain;    // optional chain; defaults to hederaMainnet
 };
 
-type NftItem = { id: string; title: string; image: string };
+type Trait = { trait_type?: string; value?: any; display_type?: string };
+type NftItem = {
+  id: string;
+  title: string;
+  image: string;
+  attributes?: Trait[];
+};
 
+// --- Helpers ---
 function ipfsToHttp(uri?: string) {
   if (!uri) return "";
   return uri.startsWith("ipfs://")
     ? `https://ipfs.io/ipfs/${uri.slice(7)}`
     : uri;
 }
-
 function isValidAddress(addr?: string) {
   return !!addr && /^0x[a-fA-F0-9]{40}$/.test(addr);
 }
+function getPageWindow(current: number, total: number, max = 5) {
+  if (total <= max) return Array.from({ length: total }, (_, i) => i + 1);
+  const half = Math.floor(max / 2);
+  let start = Math.max(1, current - half);
+  let finish = start + max - 1;
+  if (finish > total) {
+    finish = total;
+    start = total - max + 1;
+  }
+  return Array.from({ length: finish - start + 1 }, (_, i) => start + i);
+}
 
-// Neutral local items used when no contract address is configured or invalid
+// Local fallback NFTs when no valid contract address is configured
 const DEFAULT_ITEMS: NftItem[] = [
-  { id: "1", title: "Sword #1", image: "/images/default-nft.png" },
-  { id: "2", title: "Shield #2", image: "/images/default-nft.png" },
-  { id: "3", title: "Helmet #3", image: "/images/default-nft.png" },
+  {
+    id: "1",
+    title: "Sword #1",
+    image: "/images/dummynfts/default-nft.png",
+    attributes: [
+      { trait_type: "Type", value: "Sword" },
+      { trait_type: "Stock", value: 244 },
+    ],
+  },
+  {
+    id: "2",
+    title: "Helm #1",
+    image: "/images/dummynfts/default-nft0.png",
+    attributes: [
+      { trait_type: "Type", value: "Helm" },
+      { trait_type: "Stock", value: 244 },
+    ],
+  },
+    {
+    id: "3",
+    title: "Weapon #1",
+    image: "/images/dummynfts/default-nft1.png",
+    attributes: [
+      { trait_type: "Type", value: "Weapon" },
+      { trait_type: "Stock", value: 244 },
+    ],
+  },
+   {
+    id: "4",
+    title: "weapon #2",
+    image: "/images/dummynfts/default-nft0.png",
+    attributes: [
+      { trait_type: "Type", value: "Weapon" },
+      { trait_type: "Stock", value: 244 },
+    ],
+  },
+  {
+    id: "5",
+    title: "Weapon #3",
+    image: "/images/dummynfts/default-nft.png",
+    attributes: [
+      { trait_type: "Type", value: "Weapon" },
+      { trait_type: "Stock", value: 244 },
+    ],
+  },
+  {
+    id: "6",
+    title: "Helm #2",
+    image: "/images/dummynfts/default-nft1.png",
+    attributes: [
+      { trait_type: "Type", value: "Helm" },
+      { trait_type: "Stock", value: 244 },
+    ],
+  },
 ];
 
-// MarketplaceV3 address (replace with a real one when ready)
+// Marketplace address (replace with a real one on live)
 const MARKETPLACE_ADDRESS = "0x000000000000000000000000000000000000dEaD";
+
+// Page size for "My NFTs"
+const PAGE_SIZE = 5;
 
 export default function BuySellPage({ address, chain }: Props) {
   const account = useActiveAccount();
   const activeChain = useActiveWalletChain();
   const switchChain = useSwitchActiveWalletChain();
 
-  // Always have a valid Chain (fallback to Hedera Mainnet)
+  // Always have a valid chain (fallback to Hedera Mainnet)
   const effectiveChain: Chain = chain ?? hederaMainnet;
 
-  // Neutral flag for fallback behavior (no address or invalid address)
+  // Fallback flag for local/dummy view
   const useLocalFallback = !isValidAddress(address);
 
-  // Only build a real contract if we have a valid address
+  // Contract handles (real or dummy)
   const realContract = useMemo(
     () =>
       useLocalFallback
@@ -86,7 +163,6 @@ export default function BuySellPage({ address, chain }: Props) {
     [useLocalFallback, effectiveChain, address]
   );
 
-  // Always provide a non-null contract to the hook (dummy + enabled: false)
   const dummyContract = useMemo(
     () =>
       getContract({
@@ -97,6 +173,7 @@ export default function BuySellPage({ address, chain }: Props) {
     [effectiveChain]
   );
 
+  // Read owned token ids
   const {
     data: ownedIds,
     isLoading,
@@ -104,16 +181,18 @@ export default function BuySellPage({ address, chain }: Props) {
   } = useReadContract(getOwnedTokenIds, {
     contract: useLocalFallback ? dummyContract : (realContract as any),
     owner: account?.address,
-    queryOptions: { enabled: !useLocalFallback && !!realContract && !!account?.address },
+    queryOptions: {
+      enabled: !useLocalFallback && !!realContract && !!account?.address,
+    },
   });
 
-  // Approval state (only meaningful when working with a real contract)
+  // Approval state (only meaningful with a real contract)
   const {
     data: isApproved,
     refetch: refetchApproval,
     isLoading: isLoadingApproval,
   } = useReadContract(isApprovedForAll, {
-    contract: (useLocalFallback ? dummyContract : (realContract as any)),
+    contract: useLocalFallback ? dummyContract : (realContract as any),
     owner: account?.address,
     operator: MARKETPLACE_ADDRESS,
     queryOptions: {
@@ -129,6 +208,71 @@ export default function BuySellPage({ address, chain }: Props) {
   const [selectedNFT, setSelectedNFT] = useState<NftItem | null>(null);
   const [status, setStatus] = useState("");
 
+  // Attributes modal state
+  const [attrOpen, setAttrOpen] = useState(false);
+  const [attrItem, setAttrItem] = useState<NftItem | null>(null);
+
+  // Action modals state
+  const [sendOpen, setSendOpen] = useState(false);
+  const [listOpen, setListOpen] = useState(false);
+  const [auctionOpen, setAuctionOpen] = useState(false);
+
+  // Toggle a single action modal and ensure others are closed
+  function toggleModal(which: "send" | "list" | "auction") {
+    if (which === "send") {
+      setSendOpen((v) => {
+        const next = !v;
+        if (next) {
+          setListOpen(false);
+          setAuctionOpen(false);
+        }
+        return next;
+      });
+    } else if (which === "list") {
+      setListOpen((v) => {
+        const next = !v;
+        if (next) {
+          setSendOpen(false);
+          setAuctionOpen(false);
+        }
+        return next;
+      });
+    } else {
+      setAuctionOpen((v) => {
+        const next = !v;
+        if (next) {
+          setSendOpen(false);
+          setListOpen(false);
+        }
+        return next;
+      });
+    }
+  }
+
+  // Close modals when selection changes
+  useEffect(() => {
+    setSendOpen(false);
+    setListOpen(false);
+    setAuctionOpen(false);
+  }, [selectedNFT]);
+
+  // Pagination
+  const [page, setPage] = useState(1);
+  const totalPages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
+  const start = (page - 1) * PAGE_SIZE;
+  const end = start + PAGE_SIZE;
+  const pageItems = items.slice(start, end);
+
+  // Keep page/selection consistent
+  useEffect(() => {
+    if (page > totalPages) setPage(1);
+    if (selectedNFT && !pageItems.find((i) => i.id === selectedNFT.id)) {
+      setSelectedNFT(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, page, totalPages]);
+
+  // Load NFTs (fallback or on-chain)
   useEffect(() => {
     let ignore = false;
     async function load() {
@@ -147,8 +291,11 @@ export default function BuySellPage({ address, chain }: Props) {
           const title = nft.metadata?.name || `NFT #${id}`;
           const image =
             ipfsToHttp(nft.metadata?.image || nft.metadata?.image_url) ||
-            "/images/default-nft.png";
-          return { id: id.toString(), title, image };
+            "/images/dummynfts/default-nft.png";
+          const attributes = Array.isArray(nft.metadata?.attributes)
+            ? nft.metadata?.attributes
+            : [];
+          return { id: id.toString(), title, image, attributes };
         })
       );
       if (!ignore) setItems(details);
@@ -159,6 +306,7 @@ export default function BuySellPage({ address, chain }: Props) {
     };
   }, [useLocalFallback, ownedIds, realContract]);
 
+  // Ensure correct chain before sending (live mode)
   async function ensureChain() {
     if (useLocalFallback) return;
     try {
@@ -170,6 +318,7 @@ export default function BuySellPage({ address, chain }: Props) {
     }
   }
 
+  // Example send (live) - remains here if you use it from SendNftModal later
   async function handleSend() {
     if (useLocalFallback) {
       setStatus("Sending is not available in this view.");
@@ -191,6 +340,7 @@ export default function BuySellPage({ address, chain }: Props) {
 
       await sendAndConfirmTransaction({ account, transaction: tx });
       setStatus("NFT sent.");
+      window.alert("NFT sent successfully.");
       setSelectedNFT(null);
     } catch (e: any) {
       setStatus(`Send failed: ${e?.message || e}`);
@@ -198,16 +348,26 @@ export default function BuySellPage({ address, chain }: Props) {
   }
 
   return (
-    <Card border="1px" maxW="90vw" mx="auto" mt="40px">
+    <Card
+      borderWidth="1px"
+      borderColor="chakra-border-color"
+      bg="chakra-body-bg"
+      maxW="90vw"
+      mx="auto"
+      mt="40px"
+    >
       <CardHeader>
-        <Heading size="md">Buy & Sell — {effectiveChain.name}</Heading>
-        <Text fontSize="xs" color="gray.500">
+        <Heading size="md" color="chakra-body-text">
+          Buy & Sell — {effectiveChain.name}
+        </Heading>
+        <Text fontSize="xs" color="chakra-subtle-text">
           {address || "No contract address configured"}
         </Text>
       </CardHeader>
+
       <CardBody>
         <Box mb="4">
-          <Text>Your wallet NFTs for this collection:</Text>
+          <Text color="chakra-body-text">Your wallet NFTs for this collection:</Text>
           {!account?.address ? (
             <Text fontSize="sm" mt="2">
               Connect a wallet using the header button.
@@ -219,127 +379,210 @@ export default function BuySellPage({ address, chain }: Props) {
           )}
         </Box>
 
-        {!useLocalFallback && isLoading && <Text>Loading NFTs...</Text>}
+        {!useLocalFallback && isLoading && (
+          <Text color="chakra-subtle-text">Loading NFTs...</Text>
+        )}
         {!useLocalFallback && error && (
           <Text color="red.500">Error: {String(error)}</Text>
         )}
 
+        {/* Grid */}
         <Flex gap="4" wrap="wrap">
-          {items.map((nft) => (
+          {pageItems.map((nft) => (
             <Box
               key={nft.id}
-              border="1px"
+              borderWidth="1px"
+              borderColor="chakra-border-color"
               p="2"
               rounded="md"
               cursor="pointer"
-              bg={selectedNFT?.id === nft.id ? "blue.50" : "white"}
+              bg={
+                selectedNFT?.id === nft.id ? "chakra-subtle-bg" : "chakra-body-bg"
+              }
               onClick={() => setSelectedNFT(nft)}
             >
-              <Image
-                src={nft.image}
-                alt={nft.title}
-                boxSize="96px"
-                objectFit="cover"
-              />
-              <Text mt="2" noOfLines={1}>
+              <Image src={nft.image} alt={nft.title} boxSize="96px" objectFit="cover" />
+              <Text mt="2" noOfLines={1} color="chakra-body-text">
                 {nft.title}
               </Text>
+
+              {/* Attributes button */}
+              <Flex mt="2" justify="flex-end">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  colorScheme="gray"
+                  onClick={(e) => {
+                    e.stopPropagation(); // avoid selecting the card
+                    setAttrItem(nft);
+                    setAttrOpen(true);
+                  }}
+                >
+                  Attributes
+                </Button>
+              </Flex>
             </Box>
           ))}
         </Flex>
 
-       {selectedNFT && (
-  <Box mt="6">
-    <Text>Action:</Text>
+        {/* Pagination */}
+        {totalPages > 1 && (
+          <Flex mt="16px" align="center" justify="center" gap="2">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setPage((p) => Math.max(1, p - 1));
+                setSelectedNFT(null);
+              }}
+              isDisabled={page === 1}
+            >
+              &lt; PREVIOUS
+            </Button>
 
-    {/* Approval (only when working with a real contract) */}
-    {!useLocalFallback && (
-      <Box mt="2">
-        {!/^0x[a-fA-F0-9]{40}$/.test(MARKETPLACE_ADDRESS) ? (
-          <Text color="orange.500" fontSize="sm">
-            Marketplace address not configured.
-          </Text>
-        ) : isLoadingApproval ? (
-          <Text fontSize="sm">Checking approval…</Text>
-        ) : isApproved ? (
-          <Text fontSize="sm" color="green.500">
-            Marketplace approved for this collection.
-          </Text>
-        ) : (
-          <TransactionButton
-            transaction={async () => {
-              await ensureChain(); // ensure correct network
-              return prepareContractCall({
-                contract: realContract!, // safe because not in fallback & exists
-                method: "setApprovalForAll",
-                params: [MARKETPLACE_ADDRESS, true],
-              });
-            }}
-            onTransactionConfirmed={() => {
-              refetchApproval();
-            }}
-            style={{ marginTop: 8 }}
-          >
-            Approve Marketplace
-          </TransactionButton>
+            {getPageWindow(page, totalPages, 5).map((p) => (
+              <Button
+                key={p}
+                size="sm"
+                variant={p === page ? "solid" : "ghost"}
+                onClick={() => {
+                  setPage(p);
+                  setSelectedNFT(null);
+                }}
+              >
+                {p}
+              </Button>
+            ))}
+
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setPage((p) => Math.min(totalPages, p + 1));
+                setSelectedNFT(null);
+              }}
+              isDisabled={page === totalPages}
+            >
+              NEXT &gt;
+            </Button>
+          </Flex>
         )}
-      </Box>
-    )}
 
-    {/* Send (disabled in fallback) */}
-    <Flex gap="4" mt="4">
-      <Tooltip label={useLocalFallback ? "" : undefined}>
-        <Box
-          as="button"
-          px="4"
-          py="2"
-          bg={useLocalFallback ? "gray.400" : "red.400"}
-          _hover={{ bg: useLocalFallback ? "gray.400" : "red.500" }}
-          cursor={useLocalFallback ? "not-allowed" : "pointer"}
-          color="white"
-          rounded="md"
-          onClick={handleSend}
-        >
-          Send
-        </Box>
-      </Tooltip>
-    </Flex>
+        {/* Actions for the selected NFT */}
+        {selectedNFT && (
+          <Box mt="6">
+            <Text color="chakra-body-text">Action:</Text>
 
-    {/* Create listing (local) */}
-    {account?.address && (
-      <Box mt="4">
-        <Text mb="2" fontWeight="semibold">Create listing</Text>
-        <CreateListingLocal
-          seller={account.address}
-          collection={address || "0x000000000000000000000000000000000000dEaD"}
-          tokenId={selectedNFT.id}
-          name={selectedNFT.title}
-          image={selectedNFT.image}
-          onListed={() => setStatus("Listing created.")}
-        />
-      </Box>
-    )}
+            {/* Approval (real contract only) */}
+            {!useLocalFallback && (
+              <Box mt="2">
+                {!/^0x[a-fA-F0-9]{40}$/.test(MARKETPLACE_ADDRESS) ? (
+                  <Text color="orange.500" fontSize="sm">
+                    Marketplace address not configured.
+                  </Text>
+                ) : isLoadingApproval ? (
+                  <Text fontSize="sm">Checking approval…</Text>
+                ) : isApproved ? (
+                  <Text fontSize="sm" color="green.500">
+                    Marketplace approved for this collection.
+                  </Text>
+                ) : (
+                  <TransactionButton
+                    transaction={async () => {
+                      // make sure user is on the right chain
+                      if (activeChain?.id !== effectiveChain.id) {
+                        await switchChain(effectiveChain);
+                      }
+                      return prepareContractCall({
+                        contract: realContract!, // safe here
+                        method: "setApprovalForAll",
+                        params: [MARKETPLACE_ADDRESS, true],
+                      });
+                    }}
+                    onTransactionConfirmed={() => {
+                      refetchApproval();
+                    }}
+                    style={{ marginTop: 8 }}
+                  >
+                    Approve Marketplace
+                  </TransactionButton>
+                )}
+              </Box>
+            )}
 
-    {/* Create auction (local)  ⬅️ AGREGA ESTE BLOQUE DEBAJO DEL LISTING */}
-    {account?.address && (
-      <Box mt="4">
-        <Text mb="2" fontWeight="semibold">Create auction</Text>
-        <CreateAuction
-          seller={account.address}
-          collection={address || "0x000000000000000000000000000000000000dEaD"}
-          tokenId={selectedNFT.id}
-          name={selectedNFT.title}
-          image={selectedNFT.image}
-          onCreated={() => setStatus("Auction created.")}
-        />
-      </Box>
-    )}
-  </Box>
-)}
-
+            {/* Open action modals */}
+            <Flex gap="3" mt="4">
+              <Button colorScheme="red" onClick={() => toggleModal("send")}>
+                Send
+              </Button>
+              <Button
+                colorScheme="purple"
+                onClick={() => toggleModal("list")}
+                isDisabled={!account?.address}
+              >
+                Sell
+              </Button>
+              <Button
+                colorScheme="orange"
+                onClick={() => toggleModal("auction")}
+                isDisabled={!account?.address}
+              >
+                Auction
+              </Button>
+            </Flex>
+          </Box>
+        )}
 
         {status && <Text mt="4">{status}</Text>}
+
+        {/* Attributes Modal */}
+        <NftAttributesModal
+          isOpen={attrOpen}
+          onClose={() => setAttrOpen(false)}
+          name={attrItem?.title}
+          image={attrItem?.image}
+          tokenId={attrItem?.id}
+          collection={address}
+          attributes={attrItem?.attributes}
+          chain={hederaMainnet}
+        />
+
+        {/* Action Modals */}
+        <SendNftModal
+          isOpen={sendOpen}
+          onClose={() => setSendOpen(false)}
+          chain={hederaMainnet}
+          name={selectedNFT?.title}
+          image={selectedNFT?.image}
+          tokenId={selectedNFT?.id}
+          collection={address || ""}
+          // You can pass a callback that uses handleSend on live mode if needed
+        />
+
+        <ListNftModal
+          isOpen={listOpen}
+          onClose={() => setListOpen(false)}
+          name={selectedNFT?.title}
+          image={selectedNFT?.image}
+          tokenId={selectedNFT?.id}
+          collection={address || "0x000000000000000000000000000000000000dEaD"}
+          seller={account?.address || ""}
+        />
+
+        <AuctionNftModal
+          isOpen={auctionOpen}
+          onClose={() => setAuctionOpen(false)}
+          name={selectedNFT?.title}
+          image={selectedNFT?.image}
+          tokenId={selectedNFT?.id}
+          collection={address || "0x000000000000000000000000000000000000dEaD"}
+          seller={account?.address || ""}
+        />
       </CardBody>
     </Card>
   );
 }
+
+
+
+
